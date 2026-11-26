@@ -30,7 +30,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - id: pages
+      # GitHub Pages antwortet gelegentlich mit Serverfehler 500 -> einmal nach kurzer Pause wiederholen
+      - id: pages1
+        continue-on-error: true
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - if: steps.pages1.outcome == 'failure'
+        run: sleep 60
+
+      - id: pages2
+        if: steps.pages1.outcome == 'failure'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Tests
@@ -41,7 +50,7 @@ jobs:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
           AIOSTREAMS_URL: ${{ secrets.AIOSTREAMS_URL }}
           AIOMETADATA_URL: ${{ secrets.AIOMETADATA_URL }}
-          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+          PAGES_URL: ${{ steps.pages1.outputs.base_url || steps.pages2.outputs.base_url }}
           CHECK_ALL: ${{ inputs.alles && 'true' || 'false' }}
         run: node scripts/build.mjs
 
@@ -54,7 +63,16 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
-      - id: deployment
+      # Bei Serverfehler 500 von GitHub Pages einmal nach kurzer Pause wiederholen
+      - id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - if: steps.deploy1.outcome == 'failure'
+        run: sleep 90
+
+      - id: deploy2
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
