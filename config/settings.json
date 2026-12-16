@@ -29,6 +29,32 @@
     "_ungecacht": "Ungecachte Streams in der Zielsprache zählen nur mit mindestens minSeedersUncached Seedern (laden nach dem Antippen rasch nach). 0 = nur gecachte zählen.",
     "minSeedersUncached": 20
   },
+  "exclude": {
+    "_info": "Herkunftsfilter: Titel dieser Originalsprachen (TMDB-Codes) erscheinen in keiner deutschen Reihe und werden nicht geprüft – ausser sie haben auf TMDB mindestens keepIfVotesAtLeast Bewertungen (grosse Hits). active false = aus.",
+    "_sprachen": "ko Koreanisch · hi ta te ml kn bn mr pa gu or Indien · tr Türkisch · th Thai · id Indonesisch · tl Philippinisch · zh/cn Chinesisch/Kantonesisch",
+    "active": true,
+    "originalLanguages": [
+      "ko",
+      "hi",
+      "ta",
+      "te",
+      "ml",
+      "kn",
+      "bn",
+      "mr",
+      "pa",
+      "gu",
+      "or",
+      "tr",
+      "th",
+      "id",
+      "tl",
+      "zh",
+      "cn"
+    ],
+    "keepIfVotesAtLeast": 5000,
+    "maxLookupsPerRun": 1000
+  },
   "rows": [
     {
       "id": "trending-movie",

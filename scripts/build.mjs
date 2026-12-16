@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { detectLanguage, isRateLimited, isCached, streamHasLanguage, languageInfo } from "./detect.mjs";
 import { safePoster } from "./poster.mjs";
 import { groupByGenre, genreFileName } from "./genres.mjs";
+import { isExcluded, needsLookup } from "./origin.mjs";
 
 // Öffentliche AIOStreams-Instanz: 100 Abfragen auf Vorrat, dann 1 pro Minute.
 class RateLimitError extends Error {
@@ -84,6 +85,7 @@ async function fetchRow(row, lang) {
         description: r.overview || undefined,
         releaseDate: r.release_date || r.first_air_date || "",
         origLang: r.original_language,
+        votes: r.vote_count,
       });
     }
     if (page >= (data.total_pages || 1)) break;
@@ -117,7 +119,7 @@ async function fetchPool(type, count, lang) {
     for (const r of data.results || []) {
       const date = r.release_date || r.first_air_date || "";
       items.push({
-        key: `${type}:${r.id}`, tmdbId: r.id, type, pool: true, origLang: r.original_language,
+        key: `${type}:${r.id}`, tmdbId: r.id, type, pool: true, origLang: r.original_language, votes: r.vote_count,
         name: r.title || r.name,
         poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : undefined,
         description: r.overview || undefined,
@@ -324,6 +326,50 @@ async function checkTitle(item, imdbId, lang, state, budget) {
   return { ok: false, used };
 }
 
+// ---------- Herkunftsfilter (settings.json → exclude) ----------
+// Liefert die Menge der auszublendenden Titel-Schlüssel. Sprache/Stimmenzahl werden bei Bedarf
+// bei TMDB nachgeschlagen (zählt nicht zum AIOStreams-Limit) und 30 Tage zwischengespeichert.
+async function excludedKeys(items, state) {
+  const cfg = settings.exclude;
+  const out = new Set();
+  if (!cfg?.active) return out;
+  state.origin ||= {};
+  let lookups = 0;
+  const seen = new Set();
+  for (const it of items) {
+    if (seen.has(it.key)) continue;
+    seen.add(it.key);
+    let cached = state.origin[it.key];
+    if (cached && now - cached.at > 30 * DAY) cached = null;
+    let info = cached || (it.origLang ? { lang: it.origLang, votes: it.votes } : null);
+    // Stimmenzahl schon mitgeliefert (TMDB-Reihen/Bestand): kein Nachschlagen nötig
+    const known = info?.lang && (!(cfg.originalLanguages || []).includes(info.lang) || Number.isFinite(info.votes));
+    if (!known && needsLookup(it.origLang, cached, cfg) && lookups < (cfg.maxLookupsPerRun || 1000)) {
+      lookups++;
+      try {
+        const kind = it.type === "movie" ? "movie" : "tv";
+        let d = null;
+        if (it.tmdbId) d = await tmdb(`/${kind}/${it.tmdbId}`);
+        else {
+          const imdb = state.imdb[it.key] || (/tt\d+$/.exec(it.key) || [])[0];
+          if (imdb) {
+            const f = await tmdb(`/find/${imdb}`, { external_source: "imdb_id" });
+            d = (kind === "movie" ? f.movie_results : f.tv_results)?.[0] || null;
+          }
+        }
+        info = { lang: d?.original_language || it.origLang, votes: d?.vote_count, at: now };
+        state.origin[it.key] = info;
+        await sleep(25);
+      } catch (e) {
+        log(`Herkunft für ${it.name} nicht ermittelt: ${e.message}`);
+      }
+    }
+    if (isExcluded(info, cfg)) out.add(it.key);
+  }
+  log(`Herkunftsfilter: ${out.size} Titel ausgeblendet, ${lookups} bei TMDB nachgeschlagen`);
+  return out;
+}
+
 // ---------- Zustand (Cache) ----------
 async function loadState() {
   const empty = { version: 1, imdb: {}, results: {} };
@@ -485,6 +531,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   fillFocus(rowItems);
   const poolItems = await getPool(lang, state);
   if (poolItems.length) log(`Bestand: ${poolItems.length} Titel`);
+  const hidden = await excludedKeys([...rowItems.flatMap((r) => r.items), ...poolItems], state);
 
   // 2) Prüfreihenfolge: Reihen vor Bestand, jeweils zuerst nie geprüfte Titel, dann fällige Wiederholungen
   const seen = new Set();
@@ -492,6 +539,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   for (const it of [...rowItems.flatMap((r) => r.items), ...poolItems]) {
     if (seen.has(it.key)) continue;
     seen.add(it.key);
+    if (hidden.has(it.key)) continue; // Herkunftsfilter: gar nicht erst prüfen
     if (isDue(results[it.key], it)) queue.push(it);
   }
   // Treffer von vor einem Regelwechsel zuerst: falsche Einträge sollen schnell aus den Listen verschwinden
@@ -537,10 +585,11 @@ for (const [code, lang] of Object.entries(settings.languages)) {
     rows: [],
   };
   for (const { row, items } of rowItems) {
-    const r = { id: row.id, name: row.name, type: row.type, total: items.length, ja: 0, nein: [], offen: [], ohneImdb: [] };
+    const r = { id: row.id, name: row.name, type: row.type, total: items.length, ja: 0, nein: [], offen: [], ohneImdb: [], ausgeblendet: 0 };
     for (const it of items) {
       const res = results[it.key];
-      if (state.imdb[it.key] === null) r.ohneImdb.push(it.name);
+      if (hidden.has(it.key)) r.ausgeblendet++;
+      else if (state.imdb[it.key] === null) r.ohneImdb.push(it.name);
       else if (!res) r.offen.push(it.name);
       else if (res.ok) r.ja++;
       else r.nein.push(it.name);
@@ -555,7 +604,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   const variant = { ...settings.recheck, negative: [{ maxAgeDays: 365, firstDays: 2, maxDays: 4 }, ...settings.recheck.negative.filter((x) => x.maxAgeDays > 365)] };
   for (const it of [...rowItems.flatMap((r) => r.items), ...poolItems]) {
     const res = results[it.key];
-    if (!res || counted.has(it.key)) continue;
+    if (!res || counted.has(it.key) || hidden.has(it.key)) continue;
     counted.add(it.key);
     const released = Date.parse(it.releaseDate);
     const age = Number.isFinite(released) ? (now - released) / DAY : Infinity;
@@ -611,7 +660,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
     const used = new Set();
     for (const it of items) {
       const id = state.imdb[it.key];
-      if (!id || used.has(id) || !results[it.key]?.ok) continue;
+      if (!id || used.has(id) || hidden.has(it.key) || !results[it.key]?.ok) continue;
       used.add(id);
       const poster = it.poster || `https://images.metahub.space/poster/medium/${id}/img`;
       const meta = withHint({ id, type: it.type, name: it.name, poster, description: it.description, ...(it.extra || {}) }, results[it.key]);
@@ -627,7 +676,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   }
   for (const it of poolItems) {
     const id = state.imdb[it.key];
-    if (!id || inAll.has(id) || !results[it.key]?.ok || !allByType[it.type]) continue;
+    if (!id || inAll.has(id) || hidden.has(it.key) || !results[it.key]?.ok || !allByType[it.type]) continue;
     inAll.add(id); keyById[id] = it.key;
     allByType[it.type].push(withHint({ id, type: it.type, name: it.name, poster: it.poster || `https://images.metahub.space/poster/medium/${id}/img`, description: it.description, ...(it.extra || {}) }, results[it.key]));
   }
@@ -638,6 +687,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   const archive = (state.archive[code] ||= {});
   for (const [id, entry] of Object.entries(archive)) {
     if (results[entry.key] && !results[entry.key].ok) delete archive[id];
+    else if (hidden.has(entry.key) || isExcluded(state.origin?.[entry.key], settings.exclude)) delete archive[id];
   }
   for (const type of Object.keys(allByType)) {
     for (const meta of allByType[type]) archive[meta.id] = { key: keyById[meta.id], at: now, meta };

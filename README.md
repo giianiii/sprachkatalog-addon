@@ -42,6 +42,12 @@ Alles steht in `config/settings.json`: Reihen hinzufügen oder entfernen, Sprach
 aktivieren, Prüfintervalle. TMDB-Anbieter-IDs: Netflix 8, Disney+ 337, Apple TV+ 350,
 Prime Video 119, HBO Max 1899.
 
+- `exclude`: Herkunftsfilter. Titel der aufgeführten Originalsprachen (z. B. Koreanisch,
+  indische Sprachen) erscheinen in keiner Reihe und werden nicht geprüft, ausser sie haben
+  auf TMDB mindestens `keepIfVotesAtLeast` Bewertungen.
+- `recheck.focus`: Die ersten `top` Titel einer Reihe werden ohne Deutsch spätestens nach
+  `maxDays` Tagen nachgeprüft.
+
 ## Auswertung
 
 *Actions → Auswertung (nur lesend) → Run workflow*: zeigt, welche Titel Deutsch nur über
