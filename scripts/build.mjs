@@ -328,6 +328,7 @@ async function checkTitle(item, imdbId, lang, state, budget) {
 }
 
 // ---------- Herkunftsfilter (settings.json → exclude) ----------
+const hiddenList = []; // für status-de.json: welche Titel ausgeblendet sind (zum Kontrollieren)
 // Liefert die Menge der auszublendenden Titel-Schlüssel. Sprache/Stimmenzahl werden bei Bedarf
 // bei TMDB nachgeschlagen (zählt nicht zum AIOStreams-Limit) und 30 Tage zwischengespeichert.
 async function excludedKeys(items, state) {
@@ -366,7 +367,10 @@ async function excludedKeys(items, state) {
       }
     }
     const released = Date.parse(it.releaseDate);
-    if (isExcluded(info, cfg, Number.isFinite(released) ? (now - released) / DAY : Infinity)) out.add(it.key);
+    if (isExcluded(info, cfg, Number.isFinite(released) ? (now - released) / DAY : Infinity)) {
+      out.add(it.key);
+      hiddenList.push({ name: it.name, typ: it.type, sprache: info.lang, stimmen: info.votes, note: info.rating });
+    }
   }
   log(`Herkunftsfilter: ${out.size} Titel ausgeblendet, ${lookups} bei TMDB nachgeschlagen`);
   return out;
@@ -635,6 +639,8 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   }
   status.dienste = dienste;
   log(`Dienste: ${JSON.stringify(dienste)}`);
+  status.ausgeblendet = hiddenList.sort((a, b) => b.stimmen - a.stimmen)
+    .map((h) => `${h.name} (${h.typ}, ${h.sprache}, ${h.stimmen} Stimmen, Note ${Number(h.note).toFixed(1)})`);
   status.fokus = { titel: focusDays.size, ohneDeutsch: [...focusDays.keys()].filter((k) => results[k] && !results[k].ok).length };
   log(`Fokus: ${JSON.stringify(status.fokus)}`);
   log(`Verbrauch: ${JSON.stringify(usage)} · neu offen ${status.neuOffen}, wartende Nachprüfungen ${status.wartendeNachpruefungen}`);
