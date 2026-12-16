@@ -343,13 +343,34 @@ async function loadState() {
 const POSITIVES_BEFORE = Date.parse(settings.recheck.positivesCheckedBefore || "");
 const ROW_NEGATIVES_BEFORE = Date.parse(settings.recheck.rowNegativesCheckedBefore || "");
 
+// Fokus: Titel-Schlüssel → kürzeste Höchstwartezeit (Tage) aus settings.recheck.focus, pro Lauf gefüllt
+const focusDays = new Map();
+function fillFocus(rowItems) {
+  focusDays.clear();
+  const focus = settings.recheck.focus || {};
+  for (const { row, items } of rowItems) {
+    const f = focus[row.id];
+    if (!f || !(f.maxDays > 0)) continue;
+    for (const it of f.top > 0 ? items.slice(0, f.top) : items) {
+      focusDays.set(it.key, Math.min(focusDays.get(it.key) ?? Infinity, f.maxDays));
+    }
+  }
+}
+
+// Tatsächlicher Abstand: Fokus-Titel ohne Treffer höchstens alle maxDays Tage
+function effectiveRecheck(result, item) {
+  const base = recheckAfter(result, item);
+  const f = !result.ok && focusDays.get(item.key);
+  return f ? Math.min(base, f * DAY) : base;
+}
+
 function isDue(result, item) {
   if (!result) return true;
   // Titel der Hauptreihen ohne Treffer aus der Zeit vor einer Regeländerung einmalig neu prüfen (siehe settings.json → recheck)
   if (!result.ok && !item.pool && Number.isFinite(ROW_NEGATIVES_BEFORE) && result.at < ROW_NEGATIVES_BEFORE) return true;
   // Treffer aus der Zeit vor einem Regelwechsel sofort neu prüfen (siehe settings.json → recheck)
   if (result.ok && Number.isFinite(POSITIVES_BEFORE) && result.at < POSITIVES_BEFORE) return true;
-  return now - result.at > recheckAfter(result, item);
+  return now - result.at > effectiveRecheck(result, item);
 }
 
 // Nachprüf-Abstand nach Alter des Titels und Vorgeschichte (siehe config/settings.json → recheck)
@@ -461,6 +482,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
     log(`Reihe ${row.name} (${row.type}): ${items.length} Titel`);
   }
 
+  fillFocus(rowItems);
   const poolItems = await getPool(lang, state);
   if (poolItems.length) log(`Bestand: ${poolItems.length} Titel`);
 
@@ -541,7 +563,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
     usage.titel[b] ||= { mitDeutsch: 0, ohneDeutsch: 0 };
     usage.titel[b][res.ok ? "mitDeutsch" : "ohneDeutsch"]++;
     const cost = it.type === "series" && res.ok ? 1.2 : 1;
-    usage.proTagAktuell += cost * DAY / recheckAfter(res, it);
+    usage.proTagAktuell += cost * DAY / effectiveRecheck(res, it);
     const saved = settings.recheck; settings.recheck = variant;
     usage.proTagVariante += cost * DAY / recheckAfter(res, it);
     settings.recheck = saved;
@@ -562,6 +584,8 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   }
   status.dienste = dienste;
   log(`Dienste: ${JSON.stringify(dienste)}`);
+  status.fokus = { titel: focusDays.size, ohneDeutsch: [...focusDays.keys()].filter((k) => results[k] && !results[k].ok).length };
+  log(`Fokus: ${JSON.stringify(status.fokus)}`);
   log(`Verbrauch: ${JSON.stringify(usage)} · neu offen ${status.neuOffen}, wartende Nachprüfungen ${status.wartendeNachpruefungen}`);
 
   if (poolItems.length) {
