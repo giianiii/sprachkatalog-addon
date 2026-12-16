@@ -30,10 +30,11 @@
     "minSeedersUncached": 20
   },
   "exclude": {
-    "_info": "Herkunftsfilter: Titel dieser Originalsprachen (TMDB-Codes) erscheinen in keiner deutschen Reihe und werden nicht geprüft – ausser sie haben auf TMDB mindestens keepIfVotesAtLeast Bewertungen (grosse Hits). active false = aus.",
-    "_sprachen": "ko Koreanisch · hi ta te ml kn bn mr pa gu or Indien · tr Türkisch · th Thai · id Indonesisch · tl Philippinisch · zh/cn Chinesisch/Kantonesisch",
+    "_info": "Herkunftsfilter: Titel dieser Originalsprachen (TMDB-Codes) erscheinen in keiner deutschen Reihe und werden nicht geprüft – ausser sie sind ein grosser Hit (keepIfVotesAtLeast Bewertungen auf TMDB), hoch bewertet (keepIfAcclaimed) oder neu und hoch bewertet (keepIfNewAndAcclaimed). active false = aus.",
+    "_sprachen": "ja Japanisch · ko Koreanisch · hi ta te ml kn bn mr pa gu or Indien · tr Türkisch · th Thai · id Indonesisch · tl Philippinisch · zh/cn Chinesisch/Kantonesisch",
     "active": true,
     "originalLanguages": [
+      "ja",
       "ko",
       "hi",
       "ta",
@@ -53,6 +54,15 @@
       "cn"
     ],
     "keepIfVotesAtLeast": 5000,
+    "keepIfAcclaimed": {
+      "minVotes": 1000,
+      "minRating": 7.5
+    },
+    "keepIfNewAndAcclaimed": {
+      "maxAgeDays": 90,
+      "minVotes": 200,
+      "minRating": 7.5
+    },
     "maxLookupsPerRun": 1000
   },
   "rows": [

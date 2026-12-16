@@ -86,6 +86,7 @@ async function fetchRow(row, lang) {
         releaseDate: r.release_date || r.first_air_date || "",
         origLang: r.original_language,
         votes: r.vote_count,
+        rating: r.vote_average,
       });
     }
     if (page >= (data.total_pages || 1)) break;
@@ -119,7 +120,7 @@ async function fetchPool(type, count, lang) {
     for (const r of data.results || []) {
       const date = r.release_date || r.first_air_date || "";
       items.push({
-        key: `${type}:${r.id}`, tmdbId: r.id, type, pool: true, origLang: r.original_language, votes: r.vote_count,
+        key: `${type}:${r.id}`, tmdbId: r.id, type, pool: true, origLang: r.original_language, votes: r.vote_count, rating: r.vote_average,
         name: r.title || r.name,
         poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : undefined,
         description: r.overview || undefined,
@@ -341,9 +342,9 @@ async function excludedKeys(items, state) {
     seen.add(it.key);
     let cached = state.origin[it.key];
     if (cached && now - cached.at > 30 * DAY) cached = null;
-    let info = cached || (it.origLang ? { lang: it.origLang, votes: it.votes } : null);
-    // Stimmenzahl schon mitgeliefert (TMDB-Reihen/Bestand): kein Nachschlagen nötig
-    const known = info?.lang && (!(cfg.originalLanguages || []).includes(info.lang) || Number.isFinite(info.votes));
+    let info = cached || (it.origLang ? { lang: it.origLang, votes: it.votes, rating: it.rating } : null);
+    // Stimmen und Note schon mitgeliefert (TMDB-Reihen/Bestand): kein Nachschlagen nötig
+    const known = info?.lang && (!(cfg.originalLanguages || []).includes(info.lang) || (Number.isFinite(info.votes) && Number.isFinite(info.rating)));
     if (!known && needsLookup(it.origLang, cached, cfg) && lookups < (cfg.maxLookupsPerRun || 1000)) {
       lookups++;
       try {
@@ -357,14 +358,15 @@ async function excludedKeys(items, state) {
             d = (kind === "movie" ? f.movie_results : f.tv_results)?.[0] || null;
           }
         }
-        info = { lang: d?.original_language || it.origLang, votes: d?.vote_count, at: now };
+        info = { lang: d?.original_language || it.origLang, votes: d?.vote_count, rating: d?.vote_average, at: now };
         state.origin[it.key] = info;
         await sleep(25);
       } catch (e) {
         log(`Herkunft für ${it.name} nicht ermittelt: ${e.message}`);
       }
     }
-    if (isExcluded(info, cfg)) out.add(it.key);
+    const released = Date.parse(it.releaseDate);
+    if (isExcluded(info, cfg, Number.isFinite(released) ? (now - released) / DAY : Infinity)) out.add(it.key);
   }
   log(`Herkunftsfilter: ${out.size} Titel ausgeblendet, ${lookups} bei TMDB nachgeschlagen`);
   return out;

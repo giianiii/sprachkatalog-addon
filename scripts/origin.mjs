@@ -1,21 +1,29 @@
 // Herkunftsfilter: Titel bestimmter Originalsprachen ausblenden (werden auch nicht geprüft),
-// ausser sie sind sehr bekannt (viele Bewertungen auf TMDB). Einstellungen: settings.json → exclude.
-
-// info = { lang, votes } (aus TMDB). Ohne bekannte Sprache wird nie ausgeblendet.
-export function isExcluded(info, cfg) {
+// ausser sie sind ein grosser Hit oder hoch bewertet. Einstellungen: settings.json → exclude.
+//
+// info = { lang, votes, rating } (aus TMDB), ageDays = Alter seit Erscheinen (unbekannt: Infinity).
+// Ein Titel bleibt sichtbar, wenn eine dieser Bedingungen zutrifft:
+//   - keepIfVotesAtLeast: genug Bewertungen (grosser Hit)
+//   - keepIfAcclaimed: genug Bewertungen UND hohe Note (z. B. RRR)
+//   - keepIfNewAndAcclaimed: junger Titel mit hoher Note und wenigstens ein paar Bewertungen
+//     (neue Hits haben anfangs noch wenige Stimmen)
+export function isExcluded(info, cfg, ageDays = Infinity) {
   if (!cfg?.active || !info?.lang) return false;
-  const langs = cfg.originalLanguages || [];
-  if (!langs.includes(info.lang)) return false;
-  const keep = cfg.keepIfVotesAtLeast || 0;
-  if (keep <= 0) return true;
-  // Stimmenzahl noch unbekannt (Nachschlagen folgt in einem späteren Lauf): vorerst nicht ausblenden,
+  if (!(cfg.originalLanguages || []).includes(info.lang)) return false;
+  // Zahlen noch unbekannt (Nachschlagen folgt in einem späteren Lauf): vorerst nicht ausblenden,
   // damit kein Hit versehentlich verschwindet
-  if (!Number.isFinite(info.votes)) return false;
-  return info.votes < keep;
+  if (!Number.isFinite(info.votes) || !Number.isFinite(info.rating)) return false;
+  const { votes, rating } = info;
+  if (cfg.keepIfVotesAtLeast > 0 && votes >= cfg.keepIfVotesAtLeast) return false;
+  const a = cfg.keepIfAcclaimed;
+  if (a && votes >= a.minVotes && rating >= a.minRating) return false;
+  const n = cfg.keepIfNewAndAcclaimed;
+  if (n && ageDays <= n.maxAgeDays && votes >= n.minVotes && rating >= n.minRating) return false;
+  return true;
 }
 
 // Muss für einen Titel bei TMDB nachgeschlagen werden?
-// Nur wenn die Sprache unbekannt ist oder zur Ausblende-Liste gehört (dann für die Stimmenzahl).
+// Nur wenn die Sprache unbekannt ist oder zur Ausblende-Liste gehört (dann für Stimmen und Note).
 export function needsLookup(origLang, cached, cfg) {
   if (!cfg?.active) return false;
   if (cached) return false;
