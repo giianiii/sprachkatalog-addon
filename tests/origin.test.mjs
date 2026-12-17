@@ -54,3 +54,13 @@ test("Nachschlagen nur bei unbekannter oder ausgeblendeter Sprache", () => {
   assert.equal(needsLookup("en", null, cfg), false);
   assert.equal(needsLookup("ko", { lang: "ko", votes: 3, rating: 5 }, cfg), false);
 });
+
+test("Stufen: viele Stimmen mit knapper Note bleiben, wenige Stimmen brauchen hohe Note", () => {
+  const c = { ...cfg, keepIfVotesAtLeast: 2000,
+    keepIfAcclaimed: [{ minVotes: 1000, minRating: 7.0 }, { minVotes: 500, minRating: 7.5 }] };
+  assert.equal(isExcluded({ lang: "ja", votes: 2959, rating: 7.4 }, c), false); // Der Junge und der Reiher
+  assert.equal(isExcluded({ lang: "ja", votes: 1635, rating: 7.4 }, c), false); // Drive my Car
+  assert.equal(isExcluded({ lang: "zh", votes: 894, rating: 8.2 }, c), false);  // Ne Zha 2
+  assert.equal(isExcluded({ lang: "ko", votes: 1200, rating: 6.6 }, c), true);
+  assert.equal(isExcluded({ lang: "ko", votes: 800, rating: 7.2 }, c), true);
+});

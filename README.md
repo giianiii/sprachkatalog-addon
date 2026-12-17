@@ -44,7 +44,7 @@ Prime Video 119, HBO Max 1899.
 
 - `exclude`: Herkunftsfilter. Titel der aufgeführten Originalsprachen (z. B. Koreanisch,
   indische Sprachen, Japanisch) erscheinen in keiner Reihe und werden nicht geprüft, ausser
-  sie sind ein grosser Hit (`keepIfVotesAtLeast`), hoch bewertet (`keepIfAcclaimed`) oder neu
+  sie sind ein grosser Hit (`keepIfVotesAtLeast`), gut bewertet nach Stufen (`keepIfAcclaimed`) oder neu
   und hoch bewertet (`keepIfNewAndAcclaimed`), jeweils nach TMDB.
 - `recheck.focus`: Die ersten `top` Titel einer Reihe werden ohne Deutsch spätestens nach
   `maxDays` Tagen nachgeprüft.

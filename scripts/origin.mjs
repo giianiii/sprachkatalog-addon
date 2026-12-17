@@ -4,7 +4,7 @@
 // info = { lang, votes, rating } (aus TMDB), ageDays = Alter seit Erscheinen (unbekannt: Infinity).
 // Ein Titel bleibt sichtbar, wenn eine dieser Bedingungen zutrifft:
 //   - keepIfVotesAtLeast: genug Bewertungen (grosser Hit)
-//   - keepIfAcclaimed: genug Bewertungen UND hohe Note (z. B. RRR)
+//   - keepIfAcclaimed: Stufen aus Bewertungen UND Note, z. B. ab 1000 Stimmen Note 7,0, ab 500 Note 7,5
 //   - keepIfNewAndAcclaimed: junger Titel mit hoher Note und wenigstens ein paar Bewertungen
 //     (neue Hits haben anfangs noch wenige Stimmen)
 export function isExcluded(info, cfg, ageDays = Infinity) {
@@ -15,8 +15,9 @@ export function isExcluded(info, cfg, ageDays = Infinity) {
   if (!Number.isFinite(info.votes) || !Number.isFinite(info.rating)) return false;
   const { votes, rating } = info;
   if (cfg.keepIfVotesAtLeast > 0 && votes >= cfg.keepIfVotesAtLeast) return false;
-  const a = cfg.keepIfAcclaimed;
-  if (a && votes >= a.minVotes && rating >= a.minRating) return false;
+  // keepIfAcclaimed: eine Stufe oder eine Liste von Stufen (mehr Stimmen → tiefere Note reicht)
+  const tiers = [].concat(cfg.keepIfAcclaimed || []);
+  if (tiers.some((s) => votes >= s.minVotes && rating >= s.minRating)) return false;
   const n = cfg.keepIfNewAndAcclaimed;
   if (n && ageDays <= n.maxAgeDays && votes >= n.minVotes && rating >= n.minRating) return false;
   return true;
