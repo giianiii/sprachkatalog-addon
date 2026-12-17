@@ -64,3 +64,11 @@ test("Stufen: viele Stimmen mit knapper Note bleiben, wenige Stimmen brauchen ho
   assert.equal(isExcluded({ lang: "ko", votes: 1200, rating: 6.6 }, c), true);
   assert.equal(isExcluded({ lang: "ko", votes: 800, rating: 7.2 }, c), true);
 });
+
+test("Serien: eigene Stufe mit weniger Stimmen", () => {
+  const c = { ...cfg, keepSeries: { minVotes: 250, minRating: 7.8 } };
+  assert.equal(isExcluded({ lang: "ja", votes: 460, rating: 8.2 }, c, Infinity, "series"), false); // Ghost in the Shell SAC
+  assert.equal(isExcluded({ lang: "ja", votes: 460, rating: 8.2 }, c, Infinity, "movie"), true);
+  assert.equal(isExcluded({ lang: "ko", votes: 460, rating: 7.2 }, c, Infinity, "series"), true);
+  assert.equal(isExcluded({ lang: "ko", votes: 200, rating: 8.5 }, c, Infinity, "series"), true);
+});

@@ -376,7 +376,7 @@ async function excludedKeys(items, state) {
       }
     }
     const released = Date.parse(it.releaseDate);
-    if (isExcluded(info, cfg, Number.isFinite(released) ? (now - released) / DAY : Infinity)) {
+    if (isExcluded(info, cfg, Number.isFinite(released) ? (now - released) / DAY : Infinity, it.type)) {
       out.add(it.key);
       hiddenList.push({ name: it.name, typ: it.type, sprache: info.lang, stimmen: info.votes, note: info.rating });
     }
@@ -789,7 +789,7 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   const archive = (state.archive[code] ||= {});
   for (const [id, entry] of Object.entries(archive)) {
     if (results[entry.key] && !results[entry.key].ok) delete archive[id];
-    else if (hidden.has(entry.key) || isExcluded(state.origin?.[entry.key], settings.exclude)) delete archive[id];
+    else if (hidden.has(entry.key) || isExcluded(state.origin?.[entry.key], settings.exclude, Infinity, String(entry.key).split(":")[0])) delete archive[id];
   }
   for (const type of Object.keys(allByType)) {
     for (const meta of allByType[type]) archive[meta.id] = { key: keyById[meta.id], at: now, meta };

@@ -64,6 +64,10 @@
         "minRating": 7.5
       }
     ],
+    "keepSeries": {
+      "minVotes": 250,
+      "minRating": 7.8
+    },
     "keepIfNewAndAcclaimed": {
       "maxAgeDays": 90,
       "minVotes": 200,
