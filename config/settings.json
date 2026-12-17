@@ -55,7 +55,7 @@
     ],
     "keepIfVotesAtLeast": 5000,
     "keepIfAcclaimed": {
-      "minVotes": 1000,
+      "minVotes": 500,
       "minRating": 7.5
     },
     "keepIfNewAndAcclaimed": {
