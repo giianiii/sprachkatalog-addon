@@ -24,6 +24,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    outputs:
+      alarm: ${{ steps.bauen.outputs.alarm }}
     steps:
       # Offizielle Actions, auf feste Commit-Stände gepinnt
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,14 +47,30 @@ jobs:
       - name: Tests
         run: node --test tests/*.test.mjs
 
+      # Sicherung des Prüfstands aus dem letzten Lauf holen (falls GitHub Pages ihn einmal nicht liefert)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: .sicherung
+          key: pruefstand-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pruefstand-
+
       - name: Katalog bauen
+        id: bauen
         env:
+          STATE_BACKUP: .sicherung/state.json
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
           AIOSTREAMS_URL: ${{ secrets.AIOSTREAMS_URL }}
           AIOMETADATA_URL: ${{ secrets.AIOMETADATA_URL }}
           PAGES_URL: ${{ steps.pages1.outputs.base_url || steps.pages2.outputs.base_url }}
           CHECK_ALL: ${{ inputs.alles && 'true' || 'false' }}
         run: node scripts/build.mjs
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: .sicherung
+          key: pruefstand-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
@@ -61,6 +79,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}
@@ -76,3 +95,19 @@ jobs:
       - id: deploy2
         if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Überwachung: Der Katalog ist veröffentlicht, aber der Bau hat eine Störung gemeldet (z. B. seit
+  # Stunden keine Prüfung mehr möglich). Der Lauf schlägt dann fehl, damit GitHub eine Mail schickt.
+  meldung:
+    needs: [build, deploy]
+    if: needs.build.outputs.alarm != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          ALARM: ${{ needs.build.outputs.alarm }}
+        run: |
+          echo "::error::$ALARM"
+          echo "$ALARM" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

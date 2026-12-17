@@ -5,13 +5,14 @@
 // Sicherheit: TMDB_KEY, AIOSTREAMS_URL und AIOMETADATA_URL kommen nur aus Umgebungsvariablen
 // (GitHub Secrets). Sie werden nie geloggt und nie in Ausgabedateien geschrieben.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectLanguage, isRateLimited, isCached, streamHasLanguage, languageInfo } from "./detect.mjs";
 import { safePoster } from "./poster.mjs";
 import { groupByGenre, genreFileName } from "./genres.mjs";
 import { isExcluded, needsLookup } from "./origin.mjs";
+import { newerState, canaryCandidates, pickRandom, suspiciousShrink, updateHealth, staleRows } from "./health.mjs";
 
 // Öffentliche AIOStreams-Instanz: 100 Abfragen auf Vorrat, dann 1 pro Minute.
 class RateLimitError extends Error {
@@ -25,6 +26,9 @@ const AIO_URL = process.env.AIOSTREAMS_URL || "";
 const PAGES_URL = (process.env.PAGES_URL || "").replace(/\/+$/, "");
 // Optional: Reihen 1:1 aus deinem AIOMetadata übernehmen (sonst Rückfall auf TMDB)
 const AIOM_URL = /^https:\/\/.+\/manifest\.json$/.test(process.env.AIOMETADATA_URL || "") ? process.env.AIOMETADATA_URL : "";
+// Sicherung des Prüfstands (im Workflow über den Actions-Cache aufbewahrt)
+const STATE_BACKUP = process.env.STATE_BACKUP || "";
+const CHECK_ALL = process.env.CHECK_ALL === "true";
 const AIOM_BASE = AIOM_URL ? AIOM_URL.slice(0, -"manifest.json".length) : "";
 
 const settings = JSON.parse(await readFile(join(ROOT, "config", "settings.json"), "utf8"));
@@ -236,6 +240,11 @@ async function getRowItems(row, lang, state) {
   if (fresh && complete && cached.source === sourceKind(row) && cached.limit === limit) return cached.items;
   try {
     const items = sourceKind(row) === "aiometadata" ? await fetchRowAiom(row, state) : await fetchRow(row, lang);
+    // Kommt die Reihe plötzlich leer oder stark geschrumpft zurück, vorerst beim alten Stand bleiben
+    if (cached?.source === sourceKind(row) && cached.limit === limit && suspiciousShrink(cached, items, now)) {
+      log(`Reihe ${row.name} (${row.type}): nur ${items.length} statt ${cached.items.length} Titel geliefert, alter Stand bleibt vorerst`);
+      return cached.items;
+    }
     state.rows[row.id] = { at: now, source: sourceKind(row), limit, items };
     return items;
   } catch (e) {
@@ -377,19 +386,49 @@ async function excludedKeys(items, state) {
 }
 
 // ---------- Zustand (Cache) ----------
+// Der Prüfstand liegt auf GitHub Pages, eine Sicherung im Actions-Cache. Genommen wird der neuere.
+// Ist keiner von beiden lesbar, bricht der Lauf ab, statt mit leerem Stand alles zu überschreiben.
+async function fetchPagesState() {
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await sleep(15e3 * attempt);
+    try {
+      const res = await fetch(`${PAGES_URL}/state.json?t=${now}`, { headers: { "cache-control": "no-cache" } });
+      if (res.status === 404) { lastError = new Error("HTTP 404"); lastError.missing = true; continue; }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError;
+}
+
+async function readStateFile(path) {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 async function loadState() {
   const empty = { version: 1, imdb: {}, results: {} };
+  let pages = null, pagesError = null;
   if (PAGES_URL) {
-    try {
-      const res = await fetch(`${PAGES_URL}/state.json`, { headers: { "cache-control": "no-cache" } });
-      if (res.ok) return { ...empty, ...(await res.json()) };
-    } catch { /* erster Lauf oder Seite noch nicht online */ }
+    try { pages = await fetchPagesState(); } catch (e) { pagesError = e; }
   }
-  try {
-    return { ...empty, ...JSON.parse(await readFile(join(OUT, "state.json"), "utf8")) };
-  } catch {
-    return empty;
+  const backup = STATE_BACKUP ? await readStateFile(STATE_BACKUP) : null;
+  const local = PAGES_URL ? null : await readStateFile(join(OUT, "state.json"));
+  const found = newerState(newerState(pages, backup), local);
+  if (pagesError) log(`Prüfstand von GitHub Pages nicht lesbar (${pagesError.message})${backup ? ", Sicherung wird verwendet" : ""}`);
+  else if (found && found === backup && pages) log("Sicherung ist neuer als GitHub Pages und wird verwendet");
+  if (found) return { ...empty, ...found };
+  // Leer starten nur lokal oder bei bewusster Erstinstallation (und nur, wenn die Seite wirklich noch nicht existiert)
+  if (PAGES_URL && !(CHECK_ALL && pagesError?.missing)) {
+    throw new Error("Prüfstand weder auf GitHub Pages noch in der Sicherung gefunden. Lauf abgebrochen, damit nichts überschrieben wird. Bei einer Neuinstallation „Katalog bauen“ mit Haken bei „Erstinstallation“ starten.");
   }
+  return empty;
 }
 
 const POSITIVES_BEFORE = Date.parse(settings.recheck.positivesCheckedBefore || "");
@@ -514,11 +553,12 @@ if (Array.isArray(settings.debugIds) && settings.debugIds.length) {
 }
 const state = await loadState();
 // Erstinstallation: volles Kontingent nutzen (bei vollem Vorrat 100 Abfragen)
-const CHECK_ALL = process.env.CHECK_ALL === "true";
 let checksLeft = CHECK_ALL ? settings.check.maxChecksFirstRun : settings.check.maxChecksPerRun;
 if (CHECK_ALL) log("Modus: Erstinstallation");
 let failuresInRow = 0;
 const summary = [];
+// Für die Überwachung: Was ist in diesem Lauf passiert?
+const run = { checked: 0, errors: 0, due: 0, outage: false, limited: false };
 
 for (const [code, lang] of Object.entries(settings.languages)) {
   if (!lang.active) continue;
@@ -555,8 +595,57 @@ for (const [code, lang] of Object.entries(settings.languages)) {
 
   // 3) Prüfen (begrenzt pro Lauf, Rest folgt in den nächsten Läufen)
   let checked = 0, found = 0;
+  // Titel ohne IMDb-Nummer lassen sich nie prüfen und zählen nicht als Rückstand
+  const dueCount = queue.filter((it) => state.imdb[it.key] !== null).length;
+  run.due += dueCount;
+
+  // Vorab-Kontrolle: ein Film, der sicher eine deutsche Fassung hat. Meldet AIOStreams dort und bei
+  // einem zweiten nichts Deutsches, ist etwas gestört (Dienst, Zugang, Anzeigeformat). Dann wird in
+  // diesem Lauf nichts geprüft, damit keine falschen „kein Deutsch“-Ergebnisse entstehen.
+  let outage = false;
+  if (dueCount && checksLeft > 2) {
+    const canaries = pickRandom(canaryCandidates(results, state.imdb), 2);
+    if (canaries.length === 2) {
+      try {
+        const seen = [];
+        for (const key of canaries) {
+          if (seen.length) await sleep(settings.check.delayMs);
+          const ok = await checkStream("movie", state.imdb[key], lang);
+          checksLeft--;
+          seen.push({ key, ok, info: lastInfo });
+          lastInfo = null;
+          if (ok) break;
+        }
+        if (seen.some((c) => c.ok)) {
+          // Zählt gleichzeitig als normale Nachprüfung dieser Titel
+          for (const c of seen) {
+            const prev = results[c.key];
+            results[c.key] = c.ok
+              ? { ...prev, at: now, svc: c.info?.services || prev.svc }
+              : { ok: false, at: now, misses: 1, ...(c.info ? { svc: c.info.services } : {}) };
+            if (results[c.key].ok && c.info?.uncachedOnly) Object.assign(results[c.key], { unc: true, seed: c.info.seeds });
+          }
+          checked += seen.length; found += seen.filter((c) => c.ok).length;
+        } else {
+          outage = true;
+          run.outage = true;
+          log("Kontrolle fehlgeschlagen: Für zwei Filme mit bekannter deutscher Fassung meldet AIOStreams nichts Deutsches. In diesem Lauf wird nichts geprüft.");
+        }
+      } catch (e) {
+        if (e instanceof RateLimitError) {
+          log("AIOStreams-Limit erreicht, Rest beim nächsten Lauf.");
+          run.limited = true;
+          checksLeft = 0;
+        } else {
+          failuresInRow++; run.errors++;
+          log(`Kontrolle fehlgeschlagen: ${e.message}`);
+        }
+      }
+    }
+  }
+
   for (const it of queue) {
-    if (checksLeft <= 0 || failuresInRow >= 5) break;
+    if (outage || checksLeft <= 0 || failuresInRow >= 5) break;
     const imdbId = await imdbIdFor(it, state);
     if (!imdbId) continue;
     try {
@@ -572,15 +661,17 @@ for (const [code, lang] of Object.entries(settings.languages)) {
     } catch (e) {
       if (e instanceof RateLimitError) {
         log("AIOStreams-Limit erreicht, Rest beim nächsten Lauf.");
+        run.limited = true;
         checksLeft = 0;
         break;
       }
-      failuresInRow++;
+      failuresInRow++; run.errors++;
       log(`Prüfung fehlgeschlagen (${it.name}): ${e.message}`);
     }
     await sleep(settings.check.delayMs);
   }
   if (failuresInRow >= 5) log("Abbruch nach 5 Fehlern in Folge, Rest beim nächsten Lauf.");
+  run.checked += checked;
 
   // Übersicht pro Reihe (öffentlich, enthält nur Titelnamen): status-<sprache>.json
   // Rückstand nach diesem Lauf: fällige Titel, die nicht drankamen
@@ -722,8 +813,29 @@ for (const [code, lang] of Object.entries(settings.languages)) {
   summary.push(`${lang.label}: ${checked} geprüft, ${found} mit ${lang.label}, ${Math.max(pending, 0)} noch offen`);
 }
 
+// Überwachung: Lief der Lauf normal? Sonst nach einigen Stunden melden (der Workflow schlägt dann
+// nach dem Veröffentlichen fehl, GitHub schickt eine Mail).
+const good = !run.outage && (run.checked > 0 || run.due === 0);
+const problem = run.outage ? "AIOStreams meldet auch für Filme mit bekannter deutscher Fassung nichts Deutsches (Debrid-Zugang, AIOStreams-Konfiguration oder Anzeigeformat prüfen)"
+  : run.errors ? "Abfragen bei AIOStreams schlagen fehl (Instanz nicht erreichbar oder AIOSTREAMS_URL ungültig)"
+  : "";
+const { health, alarm: checkAlarm } = updateHealth(state.health, { good, problem }, now);
+const alarms = checkAlarm ? [checkAlarm] : [];
+const oldRows = staleRows(settings.rows, state.rows, now);
+if (oldRows.length && (!health.rowAlarmAt || now - health.rowAlarmAt > DAY)) {
+  health.rowAlarmAt = now;
+  alarms.push(`Diese Reihen konnten seit über 2 Tagen nicht neu geladen werden (alter Stand wird gezeigt): ${oldRows.join(", ")}. AIOMetadata prüfen (Reihe umbenannt oder Adresse geändert?).`);
+} else if (!oldRows.length) delete health.rowAlarmAt;
+state.health = health;
+if (alarms.length) {
+  const text = alarms.join(" ").replace(/[\r\n]+/g, " ");
+  log(`MELDUNG: ${text}`);
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `alarm=${text}\n`);
+}
+
 state.updatedAt = new Date(now).toISOString();
 await writeJson(join(OUT, "state.json"), state);
+if (STATE_BACKUP) await writeJson(STATE_BACKUP, state);
 await writeFile(join(OUT, ".nojekyll"), "");
 await writeFile(join(OUT, "index.html"), indexHtml());
 log(summary.join("\n"));

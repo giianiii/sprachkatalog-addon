@@ -55,6 +55,24 @@ Prime Video 119, HBO Max 1899.
 Real-Debrid haben, und prüft eine Stichprobe bekannter Titel ohne Deutsch (Cache- oder
 Quellen-Lücke, oder gar keine Synchro). Ändert weder Prüfstand noch Kataloge.
 
+## Dauerbetrieb
+
+Der Ablauf ist so gebaut, dass er ohne Aufsicht weiterläuft und sich meldet, wenn etwas nicht stimmt:
+
+- **Taktgeber:** stündlich über cron-job.org (startet „Katalog bauen“), der GitHub-Zeitplan läuft als Reserve mit.
+- **Prüfstand geschützt:** Er liegt auf GitHub Pages, eine Sicherung im Actions-Cache. Ein Lauf nimmt den
+  neueren von beiden. Ist keiner lesbar, bricht der Lauf ab, statt mit leerem Stand alles zu überschreiben.
+- **Vorab-Kontrolle:** Vor den Prüfungen fragt jeder Lauf einen Film ab, der sicher eine deutsche Fassung hat
+  (zählt als dessen Nachprüfung). Meldet AIOStreams dort und bei einem zweiten nichts Deutsches, wird in
+  diesem Lauf nichts geprüft. So entstehen bei einer Störung keine falschen „kein Deutsch“-Ergebnisse.
+- **Reihen:** Liefert die Quelle eine Reihe plötzlich leer oder stark geschrumpft, bleibt bis zu 2 Tage der alte Stand.
+- **Meldung:** Konnte 8 Stunden lang nichts geprüft werden oder lässt sich eine Reihe 2 Tage nicht laden, schlägt der
+  Lauf nach dem Veröffentlichen fehl (höchstens einmal täglich). GitHub schickt dann eine Mail mit dem Grund.
+- **Pflege:** Dependabot schlägt einmal im Monat Aktualisierungen der verwendeten Actions vor.
+
+Fristen, die man selbst im Blick behalten muss: das Ablaufdatum des GitHub-Tokens bei cron-job.org und die
+Laufzeit der Debrid-Abos.
+
 ## Sicherheit
 
 - Schlüssel nur als GitHub Secrets; nie in Dateien, Logs oder Ausgaben.
