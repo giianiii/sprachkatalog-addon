@@ -396,7 +396,9 @@ async function fetchPagesState() {
       const res = await fetch(`${PAGES_URL}/state.json?t=${now}`, { headers: { "cache-control": "no-cache" } });
       if (res.status === 404) { lastError = new Error("HTTP 404"); lastError.missing = true; continue; }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      const data = await res.json();
+      if (!data || typeof data.results !== "object") throw new Error("Inhalt ist kein Prüfstand");
+      return data;
     } catch (e) {
       lastError = e;
     }
@@ -406,7 +408,8 @@ async function fetchPagesState() {
 
 async function readStateFile(path) {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
+    const data = JSON.parse(await readFile(path, "utf8"));
+    return data && typeof data.results === "object" ? data : null;
   } catch {
     return null;
   }
@@ -826,6 +829,11 @@ if (oldRows.length && (!health.rowAlarmAt || now - health.rowAlarmAt > DAY)) {
   health.rowAlarmAt = now;
   alarms.push(`Diese Reihen konnten seit über 2 Tagen nicht neu geladen werden (alter Stand wird gezeigt): ${oldRows.join(", ")}. AIOMetadata prüfen (Reihe umbenannt oder Adresse geändert?).`);
 } else if (!oldRows.length) delete health.rowAlarmAt;
+// Einmal pro Woche eine zusätzliche Kopie des Prüfstands, die GitHub 90 Tage aufbewahrt
+if (!health.snapshotAt || now - health.snapshotAt > 7 * DAY) {
+  health.snapshotAt = now;
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, "snapshot=true\n");
+}
 state.health = health;
 if (alarms.length) {
   const text = alarms.join(" ").replace(/[\r\n]+/g, " ");

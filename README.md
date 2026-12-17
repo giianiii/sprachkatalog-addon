@@ -62,6 +62,8 @@ Der Ablauf ist so gebaut, dass er ohne Aufsicht weiterläuft und sich meldet, we
 - **Taktgeber:** stündlich über cron-job.org (startet „Katalog bauen“), der GitHub-Zeitplan läuft als Reserve mit.
 - **Prüfstand geschützt:** Er liegt auf GitHub Pages, eine Sicherung im Actions-Cache. Ein Lauf nimmt den
   neueren von beiden. Ist keiner lesbar, bricht der Lauf ab, statt mit leerem Stand alles zu überschreiben.
+- **Wochenkopie:** Einmal pro Woche legt ein Lauf zusätzlich eine Kopie des Prüfstands ab, die GitHub 90 Tage
+  aufbewahrt (im jeweiligen Lauf unter *Artifacts* → `pruefstand-wochenkopie`). Damit lässt sich ein älterer Stand zurückholen.
 - **Vorab-Kontrolle:** Vor den Prüfungen fragt jeder Lauf einen Film ab, der sicher eine deutsche Fassung hat
   (zählt als dessen Nachprüfung). Meldet AIOStreams dort und bei einem zweiten nichts Deutsches, wird in
   diesem Lauf nichts geprüft. So entstehen bei einer Störung keine falschen „kein Deutsch“-Ergebnisse.
