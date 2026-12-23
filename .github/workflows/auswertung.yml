@@ -17,7 +17,7 @@ permissions:
 
 # Gleiche Gruppe wie „Katalog bauen“: läuft nie gleichzeitig, damit sich die Abfragen nicht ins Gehege kommen
 concurrency:
-  group: pages
+  group: pruefung-reihenende
   cancel-in-progress: false
 
 jobs:
@@ -31,9 +31,8 @@ jobs:
 
       - name: Auswertung
         env:
-          TMDB_KEY: ${{ secrets.TMDB_KEY }}
-          AIOSTREAMS_URL: ${{ secrets.AIOSTREAMS_URL }}
+          AIOMETADATA_URL: ${{ secrets.AIOMETADATA_URL }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
           SAMPLE: ${{ inputs.stichprobe }}
           DIAG: ${{ inputs.diagnose }}
-        run: node scripts/auswertung.mjs
+        run: node scripts/reihenende.mjs
